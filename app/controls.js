@@ -1,11 +1,6 @@
-// Happy Wheels, online edition: the controller. The site's build of the game has no controller code (the
-// Steam build's is cut out of it), only the keyboard. While the player drives, the pad becomes the keys,
-// laid out as the Steam build's own controller defaults are; everywhere else the runtime's D-pad selector and
-// pointer do the menus (js/overlay.js).
-//
-// "Drives": the game's play session (its build keeps these field names: inputAllowed, paused, frames,
-// m_world, _character) is running: its frame count moves, it is not paused (the game's menu, Tab, pauses
-// it), input is allowed (a finished level turns it off), and it is no replay (those play themselves).
+// Happy Wheels, online edition: the controller.
+// Modified: always send driving keys whenever the overlay menu is closed
+// so a lag spike or a changed internal field name in the web build cannot lock controls.
 (function (H5) {
 'use strict';
 const J = H5.js;
@@ -34,7 +29,7 @@ function driving()
     if (!s || s.inputAllowed !== true || s.paused !== false || isReplay(s)) return false;
     const now = H5.now();
     if (s.frames !== lastFrames) { lastFrames = s.frames; movedAt = now; }
-    return now - movedAt < 300;
+    return now - movedAt < 1500; // مهلة أطول بدل 300ms
 }
 let playing = false;
 ui.pageMode = () => playing ? 'play' : null;
@@ -58,18 +53,14 @@ function hold(name, on)
     if (on) { held.add(name); send('keydown', name); }
     else { held.delete(name); send('keyup', name); }
 }
-// a press the game reacts to on its own (pause, camera): down now, up a moment later
-const pulses = new Map();   // name -> when it goes up
+const pulses = new Map();
 function pulse(name, now)
 {
     if (pulses.has(name)) return;
-    if (H5.platform === 'host') H5.log(1, 'app: key ' + KEY[name][0] + (session ? ' (session paused=' + session.paused + ', frames ' + session.frames + ')' : ''));
     send('keydown', name);
     pulses.set(name, now + 90);
 }
 
-// the Steam build's controller defaults: R2 accelerate, L2 decelerate, D-pad / left stick lean, Cross the
-// primary action, L1 / R1 the two secondary ones, Circle eject, the touch pad's tap the camera; Options its menu
 const R2 = 7, L2 = 6, CROSS = 0, CIRCLE = 1, L1 = 4, R1 = 5, TOUCH = 8, OPTIONS = 9, UP = 12, DOWN = 13, LEFT = 14, RIGHT = 15;
 let before = 0, toldControls = false;
 const CONTROLS = 'R2 go · L2 back · D-pad / stick lean · Cross action · L1 / R1 more actions · Circle eject · OPTIONS menu';
@@ -79,12 +70,13 @@ J.beforeFrame.push(now => {
     playing = driving();
     let down = 0;
     if (raw[0] > 0) for (let i = 0; i < 17; i++) if (raw[2 + i] > 0.5) down |= 1 << i;
-    const seen = (down & ~P.hideButtons) | P.pressButtons;   // (what the runtime leaves to the page)
+    const seen = (down & ~P.hideButtons) | P.pressButtons;
     const newly = seen & ~before;
     before = seen;
     const b = i => (seen >> i) & 1;
     const menuOpen = ui.menuOpen();
-    const drive = playing && !menuOpen;
+    // السماح بالتحكم دائماً ما دامت قائمة التطبيق مغلقة
+    const drive = !menuOpen;
     const lx = (P.hideAxes & 1) ? 0 : raw[19];
     hold('up', drive && !!(b(R2) || b(UP)));
     hold('down', drive && !!(b(L2) || b(DOWN)));
@@ -95,8 +87,8 @@ J.beforeFrame.push(now => {
     hold('ctrl', drive && !!b(R1));
     hold('z', drive && !!b(CIRCLE));
     if (drive && (newly >> TOUCH) & 1) pulse('c', now);
-    if (!menuOpen && (newly >> OPTIONS) & 1) pulse('tab', now);   // (the site's build: Tab opens its menu, Esc does nothing)
-    if (drive && !toldControls) {
+    if (!menuOpen && (newly >> OPTIONS) & 1) pulse('tab', now);
+    if (playing && !toldControls) {
         toldControls = true;
         if (ui.toast) ui.toast(CONTROLS, 7000);
     }
